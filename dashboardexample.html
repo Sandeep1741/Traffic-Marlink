@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Real Traffic Dashboard — Simulated Prototype</title>
+  <!-- Leaflet for maps, Chart.js for charts, FontAwesome for icons -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="" crossorigin=""/>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.3.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--muted:#9aa6b2;--accent:#ff6b6b}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,Helvetica,Arial}
+    body{background:linear-gradient(180deg,#071025 0%, #0f1724 100%);color:#e6eef6}
+    .app{display:grid;grid-template-columns:360px 1fr;grid-template-rows:auto 1fr;gap:16px;padding:18px;height:100vh;box-sizing:border-box}
+    header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:linear-gradient(90deg,rgba(255,255,255,0.02),transparent);border-radius:10px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .brand h1{font-size:18px;margin:0}
+    .sidebar{background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);padding:12px;border-radius:10px;height:calc(100vh - 120px);overflow:auto}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.01),transparent);padding:12px;border-radius:10px;margin-bottom:12px}
+    #map{height:100%;min-height:480px;border-radius:10px}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+    .btn{background:#0d2537;border:1px solid rgba(255,255,255,0.03);padding:8px 10px;border-radius:8px;cursor:pointer}
+    .small{font-size:12px;color:var(--muted)}
+    table{width:100%;border-collapse:collapse}
+    th,td{padding:6px;border-bottom:1px dashed rgba(255,255,255,0.03);text-align:left}
+    .charts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .footer-stats{display:flex;gap:12px;flex-wrap:wrap}
+    .stat{background:linear-gradient(90deg,rgba(255,255,255,0.015),transparent);padding:10px;border-radius:8px;min-width:140px}
+    .camera{background:#08121a;height:140px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--muted);}
+    .toggle{display:flex;align-items:center;gap:8px}
+    .legend{display:flex;gap:8px;align-items:center}
+    .dot{width:12px;height:12px;border-radius:50%}
+    .dot.green{background:#3ddc84}
+    .dot.orange{background:#ffb86b}
+    .dot.red{background:#ff6b6b}
+    /* responsive */
+    @media (max-width:900px){.app{grid-template-columns:1fr;grid-template-rows:auto auto 1fr} .sidebar{height:auto}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <img src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36'><rect rx='8' width='36' height='36' fill='%23060b10'/><path d='M9 20 L18 10 L27 20' stroke='%23ff6b6b' stroke-width='2' fill='none'/></svg>" alt="logo"/>
+        <div>
+          <h1>Real Traffic Dashboard — Prototype</h1>
+          <div class="small">Simulated real-time traffic for your Smart Traffic Management project</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="legend small">
+          <div class="dot green"></div> Free
+          <div class="dot orange" style="margin-left:8px"></div> Moderate
+          <div class="dot red" style="margin-left:8px"></div> Congested
+        </div>
+        <div class="small">Data source: simulated • Last update: <span id="last-update">--</span></div>
+      </div>
+    </header>
+
+    <!-- LEFT SIDEBAR -->
+    <aside class="sidebar">
+      <div class="card">
+        <h3>Controls</h3>
+        <div class="controls">
+          <button class="btn" id="btn-start">Start Simulation</button>
+          <button class="btn" id="btn-stop">Stop</button>
+          <button class="btn" id="btn-reset">Reset</button>
+          <button class="btn" id="btn-export">Export CSV</button>
+        </div>
+        <div style="margin-top:10px" class="small">Speed:</div>
+        <input type="range" id="sim-speed" min="0.2" max="3" step="0.1" value="1"/>
+        <div style="margin-top:10px" class="small">Filters</div>
+        <label><input type="checkbox" id="filter-incidents" checked/> Show incidents</label><br>
+        <label><input type="checkbox" id="filter-cameras" checked/> Show cameras</label>
+      </div>
+
+      <div class="card">
+        <h3>Traffic Signals (Manual Override)</h3>
+        <div id="signals"></div>
+      </div>
+
+      <div class="card">
+        <h3>Camera Feeds</h3>
+        <div class="camera" id="cam-1">Camera 1 — Intersection A</div>
+        <div style="height:8px"></div>
+        <div class="camera" id="cam-2">Camera 2 — Highway</div>
+      </div>
+
+      <div class="card">
+        <h3>Live Sensor Table</h3>
+        <div style="max-height:240px;overflow:auto">
+          <table id="sensor-table">
+            <thead><tr><th>ID</th><th>Type</th><th>Value</th><th>Status</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Events & Incidents</h3>
+        <div id="events" style="max-height:180px;overflow:auto" class="small"></div>
+      </div>
+
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main style="padding:0 8px">
+      <div style="height:520px;display:flex;gap:12px;margin-bottom:12px">
+        <div style="flex:1" class="card">
+          <div id="map"></div>
+        </div>
+        <div style="width:420px;display:flex;flex-direction:column;gap:12px">
+          <div class="card" style="flex:1">
+            <h3>Traffic Flow (last 15 min)</h3>
+            <canvas id="flowChart"></canvas>
+          </div>
+
+          <div class="card" style="flex:1">
+            <h3>Average Speed by Road</h3>
+            <canvas id="speedChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Analytics & Actions</h3>
+        <div class="charts">
+          <div>
+            <h4>Estimated Delay (ETA) for Selected Route</h4>
+            <div id="eta" style="font-size:28px">--</div>
+          </div>
+          <div>
+            <h4>Suggested Signal Timing (Adaptive)</h4>
+            <div id="suggested-signal" class="small">No route selected</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card footer-stats">
+        <div class="stat"><strong id="total-vehicles">0</strong><div class="small">Active vehicles</div></div>
+        <div class="stat"><strong id="avg-speed">0 km/h</strong><div class="small">Network average speed</div></div>
+        <div class="stat"><strong id="congested-zones">0</strong><div class="small">Congested zones</div></div>
+        <div class="stat"><strong id="incidents-count">0</strong><div class="small">Active incidents</div></div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // -------------------------
+    // Simulated Traffic Dashboard
+    // - Self-contained prototype
+    // - Map (Leaflet), Charts (Chart.js)
+    // - Simulated vehicles, sensors, incidents
+    // - Hooks for real API integration (comments provided)
+    // -------------------------
+
+    // Basic map setup (centered at Hyderabad coordinates for your project)
+    const map = L.map('map').setView([17.3850,78.4867], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    // Layers
+    const vehicleLayer = L.layerGroup().addTo(map);
+    const incidentLayer = L.layerGroup().addTo(map);
+    const cameraLayer = L.layerGroup().addTo(map);
+
+    // Roads (sample GeoJSON lines). In production, replace with road network.
+    const roads = [
+      {id:'R1',name:'Inner Ring Road', coords:[[17.395,78.47],[17.385,78.48],[17.375,78.49]]},
+      {id:'R2',name:'National Highway', coords:[[17.41,78.47],[17.385,78.485],[17.36,78.5]]},
+      {id:'R3',name:'Market Street', coords:[[17.38,78.48],[17.378,78.49],[17.376,78.495]]}
+    ];
+
+    roads.forEach(r=>{
+      L.polyline(r.coords,{color:'#7fb3d5',opacity:0.6,weight:6}).addTo(map).bindPopup(r.name);
+    });
+
+    // Sample cameras
+    const cameras = [
+      {id:'C1',name:'Intersection A',lat:17.3855,lon:78.486,angle:90},
+      {id:'C2',name:'Highway Cam',lat:17.392,lon:78.48,angle:180}
+    ];
+    cameras.forEach(c=>{
+      const m = L.marker([c.lat,c.lon],{title:c.name}).addTo(cameraLayer).bindPopup(`<b>${c.name}</b><br>Camera ID: ${c.id}`);
+    });
+
+    // Simulated sensors
+    let sensors = [];
+    for(let i=0;i<8;i++){
+      sensors.push({id:'S'+(i+1),type: i%2? 'loop':'camera',value: Math.round(Math.random()*120),status:'OK'});
+    }
+
+    // Vehicles simulation
+    let vehicles = [];
+    const VEHICLE_COLORS = {car:'#ff6b6b',bus:'#ffb86b',truck:'#ffd166'};
+    function spawnVehicle(id){
+      const r = roads[Math.floor(Math.random()*roads.length)];
+      const seg = Math.floor(Math.random()*(r.coords.length-1));
+      const pos = r.coords[seg];
+      const dest = r.coords[seg+1];
+      const type = ['car','car','truck','bus'][Math.floor(Math.random()*4)];
+      const v = {id, type, lat: pos[0]+(Math.random()-0.5)*0.001, lon: pos[1]+(Math.random()-0.5)*0.001, speed: 30+Math.random()*30, roadId:r.id, marker:null};
+      v.marker = L.circleMarker([v.lat,v.lon],{radius:6,fillColor:VEHICLE_COLORS[v.type]||'#fff',color:'#000',weight:0.5,fillOpacity:0.9}).bindTooltip(`${v.type.toUpperCase()} ${v.id}`);
+      v.marker.addTo(vehicleLayer);
+      vehicles.push(v);
+    }
+
+    // populate
+    for(let i=0;i<80;i++) spawnVehicle('V'+(i+1));
+
+    // Charts setup
+    const flowCtx = document.getElementById('flowChart').getContext('2d');
+    const flowChart = new Chart(flowCtx,{type:'line',data:{labels:[],datasets:[{label:'Vehicles/min',data:[],tension:0.3}]},options:{responsive:true,plugins:{legend:{display:false}}}});
+    const speedCtx = document.getElementById('speedChart').getContext('2d');
+    const speedChart = new Chart(speedCtx,{type:'bar',data:{labels:roads.map(r=>r.name),datasets:[{label:'Avg speed',data:roads.map(()=>Math.round(40+Math.random()*20))}]},options:{indexAxis:'y',plugins:{legend:{display:false}}}});
+
+    // Simulation loop
+    let simInterval = null;
+    let simSpeed = 1; // multiplier
+    function updateSimulation(){
+      const now = new Date();
+      document.getElementById('last-update').textContent = now.toLocaleTimeString();
+
+      // Move vehicles randomly along roads
+      vehicles.forEach(v=>{
+        // random drift along lat/lon
+        const drift = (Math.random()-0.5)*0.0006* (1/simSpeed);
+        v.lat += drift; v.lon += drift*(Math.random()>0.5?1:-1);
+        v.speed += (Math.random()-0.5)*4;
+        if(v.speed<5) v.speed = 5;
+        v.marker.setLatLng([v.lat,v.lon]);
+      });
+
+      // simulate incidents occasionally
+      if(Math.random()<0.02){
+        const lat = 17.36 + Math.random()*0.05; const lon = 78.46+Math.random()*0.06;
+        const inc = {id:'I'+Date.now(),lat,lon,type:'accident',severity: Math.random()>0.6? 'high':'medium',time:new Date()};
+        const mk = L.marker([lat,lon],{icon:L.divIcon({className:'inc-dot',html:'<i class="fa fa-car-crash" style="color:#ff6b6b"></i>'})}).addTo(incidentLayer).bindPopup(`<b>Incident</b><br>${inc.type}<br>Severity: ${inc.severity}`);
+        inc.marker = mk; incLayerPush(inc);
+      }
+
+      // update sensor values
+      sensors = sensors.map(s=>({...s,value: Math.max(0, Math.round(s.value + (Math.random()-0.4)*20))}));
+      refreshSensorTable();
+
+      // update charts with rolling data
+      const vehiclesPerMin = Math.round(vehicles.length*(0.4+Math.random()*0.6));
+      pushChart(flowChart, new Date().toLocaleTimeString().replace(/:\d+ /,''), vehiclesPerMin, 15);
+      // speed per road
+      speedChart.data.datasets[0].data = roads.map(()=> Math.round(25+Math.random()*45));
+      speedChart.update();
+
+      // aggregate stats
+      document.getElementById('total-vehicles').textContent = vehicles.length;
+      const avg = Math.round( vehicles.reduce((a,b)=>a+b.speed,0)/vehicles.length );
+      document.getElementById('avg-speed').textContent = avg + ' km/h';
+      document.getElementById('congested-zones').textContent = Math.floor(Math.random()*4);
+      document.getElementById('incidents-count').textContent = incidentLayer.getLayers().length;
+
+      // ETA calculation mock
+      document.getElementById('eta').textContent = (5 + Math.floor(Math.random()*20)) + ' min';
+
+      // suggested signal (mock)
+      document.getElementById('suggested-signal').textContent = 'Increase green time on Inner Ring Road by 10s';
+    }
+
+    function incLayerPush(inc){
+      const container = document.getElementById('events');
+      const el = document.createElement('div');
+      el.className = 'small';
+      el.innerHTML = `<b>${inc.type.toUpperCase()}</b> at ${new Date(inc.time).toLocaleTimeString()} — Severity: ${inc.severity}`;
+      container.prepend(el);
+      setTimeout(()=>{
+        if(inc.marker) incidentLayer.removeLayer(inc.marker);
+      },1000*60*5);
+    }
+
+    function pushChart(chart,label,val,maxPoints=20){
+      chart.data.labels.push(label);
+      chart.data.datasets[0].data.push(val);
+      if(chart.data.labels.length>maxPoints){chart.data.labels.shift();chart.data.datasets[0].data.shift();}
+      chart.update();
+    }
+
+    function refreshSensorTable(){
+      const tbody = document.querySelector('#sensor-table tbody'); tbody.innerHTML = '';
+      sensors.forEach(s=>{
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${s.id}</td><td>${s.type}</td><td>${s.value}</td><td>${s.status}</td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    // signal controls
+    const signals = [ {id:'T1',name:'Intersection A',state:'auto',green:30,yellow:5,red:25}, {id:'T2',name:'Intersection B',state:'auto',green:20,yellow:4,red:36}];
+    function renderSignals(){
+      const container = document.getElementById('signals'); container.innerHTML = '';
+      signals.forEach(s=>{
+        const div = document.createElement('div'); div.style.marginBottom='8px';
+        div.innerHTML = `<div><b>${s.name}</b> — Mode: <select data-id='${s.id}' class='mode'><option value='auto'>Auto</option><option value='manual'>Manual</option></select></div>
+          <div class='small'>Green <input type='number' data-id='${s.id}' data-field='green' value='${s.green}' style='width:70px'/> s  Yellow <input type='number' data-id='${s.id}' data-field='yellow' value='${s.yellow}' style='width:70px'/> s</div>`;
+        container.appendChild(div);
+      });
+      container.querySelectorAll('.mode').forEach(el=>el.addEventListener('change',e=>{
+        const id = e.target.dataset.id; const s = signals.find(x=>x.id===id); s.state = e.target.value; document.getElementById('suggested-signal').textContent = `Manual override: ${s.name} set to ${s.state}`;
+      }));
+      container.querySelectorAll('input[type=number]').forEach(inp=>inp.addEventListener('change',e=>{
+        const id = e.target.dataset.id; const f = e.target.dataset.field; const s = signals.find(x=>x.id===id); s[f] = Number(e.target.value);
+      }));
+    }
+
+    // export CSV of vehicle positions
+    function exportCSV(){
+      const rows = [['id','type','lat','lon','speed','roadId']];
+      vehicles.forEach(v=>rows.push([v.id,v.type,v.lat.toFixed(6),v.lon.toFixed(6),Math.round(v.speed),v.roadId]));
+      const csv = rows.map(r=>r.join(',')).join('\n');
+      const blob = new Blob([csv],{type:'text/csv'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href=url; a.download='vehicles_'+Date.now()+'.csv'; a.click(); URL.revokeObjectURL(url);
+    }
+
+    // event handlers
+    document.getElementById('btn-start').addEventListener('click',()=>{
+      if(simInterval) clearInterval(simInterval);
+      simInterval = setInterval(updateSimulation, 1000/ simSpeed);
+    });
+    document.getElementById('btn-stop').addEventListener('click',()=>{ if(simInterval) clearInterval(simInterval); simInterval=null; });
+    document.getElementById('btn-reset').addEventListener('click',()=>{ if(simInterval) clearInterval(simInterval); vehicleLayer.clearLayers(); vehicles=[]; for(let i=0;i<50;i++) spawnVehicle('V'+(i+1)); document.getElementById('last-update').textContent='--'; });
+    document.getElementById('btn-export').addEventListener('click',exportCSV);
+    document.getElementById('sim-speed').addEventListener('input',e=>{ simSpeed = Number(e.target.value); if(simInterval){ clearInterval(simInterval); simInterval = setInterval(updateSimulation, 1000/ simSpeed);} });
+
+    // init
+    refreshSensorTable(); renderSignals(); updateSimulation();
+
+    // Start automatically
+    document.getElementById('btn-start').click();
+
+    // ---------------------
+    // Integration notes & next steps (for you to implement):
+    // 1) Replace simulated vehicle generator with a WebSocket stream from your edge devices or simulator.
+    //    Example: ws://your-server/vehicles -> handle JSON messages and update/insert vehicles accordingly.
+    // 2) Replace incident simulation with real alerts pushed from cameras/third-party services.
+    // 3) Hook up signal control to real traffic controller API (NEMA/UTC protocol emulation) — use HTTPS POST to send timing changes.
+    // 4) Use a routing engine (OSRM or GraphHopper) + live speeds to compute ETA and re-route suggestions.
+    // 5) Add authentication and role-based UI for operators (view-only vs control rights).
+    // 6) Use persistent storage (TimescaleDB/InfluxDB) for time-series analytics & historical playback.
+    // 7) Use ML model endpoints to do short-term congestion prediction; feed predictions into the suggested-signal module.
+
+    // If you want, I can add:
+    // - WebSocket client code samples for Node/Flask
+    // - Backend endpoints for storing telemetry
+    // - Real camera stream placeholders (RTSP -> HLS) + player
+    // - A React version with components and state management
+
+  </script>
+</body>
+</html>
